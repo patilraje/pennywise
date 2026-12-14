@@ -42,6 +42,8 @@ export type Category = {
   removedPeriods?: string[];
   /** ISO start date: pot removed from this period onward. */
   removedFromPeriod?: string;
+  /** Extra-income pots (tax refund, etc.) — only exist in periods where you add them. */
+  extraIncomeOnly?: boolean;
 };
 
 export type Pot = {

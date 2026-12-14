@@ -3,9 +3,11 @@ import { computePeriodSavings } from '../pages/Savings';
 import {
   getPeriodIncome,
   getTotalDedicated,
+  potsToCreateForPeriod,
+  scopeExtraIncomeToOwnPeriods,
   useStore,
 } from '../store';
-import type { PayPeriod } from '../types';
+import type { Category, IncomeEntry, PayPeriod, Pot } from '../types';
 
 const memory = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
@@ -135,5 +137,50 @@ describe('extra income pots', () => {
       .getState()
       .pots.find((p) => p.periodId === pid && p.name.toLowerCase() === 'per diem');
     expect(pot?.openingAmount).toBe(40);
+  });
+
+  it('does not auto-create extra-income pots in other periods', () => {
+    const pid = useStore.getState().selectedPeriodId;
+    useStore.getState().addExtraIncome({
+      label: 'Tax refund',
+      amount: 500,
+      periodId: pid,
+    });
+    const state = useStore.getState();
+    const cat = state.categories.find((c) => /tax refund/i.test(c.name));
+    expect(cat?.extraIncomeOnly).toBe(true);
+    const otherId = state.periods.find((p) => p.id !== pid)?.id ?? 'pp-a';
+    expect(potsToCreateForPeriod(state.categories, state.pots, otherId, state.periods)).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: expect.stringMatching(/tax refund/i) })]),
+    );
+    useStore.getState().ensurePeriodPots(otherId);
+    expect(
+      useStore.getState().pots.some((p) => p.periodId === otherId && /tax refund/i.test(p.name)),
+    ).toBe(false);
+  });
+
+  it('scopeExtraIncomeToOwnPeriods drops pots carried into other periods', () => {
+    const categories: Category[] = [
+      { id: 'c1', name: 'Tax refund', budgetsByPeriod: {}, extraIncomeOnly: true },
+      { id: 'c2', name: 'Food', budgetsByPeriod: {} },
+    ];
+    const pots: Pot[] = [
+      { id: 'p1', name: 'Tax refund', openingAmount: 500, periodId: 'pp-b', createdAt: 't' },
+      { id: 'p2', name: 'Tax refund', openingAmount: 500, periodId: 'pp-c', createdAt: 't' },
+      { id: 'p3', name: 'Food', openingAmount: 400, periodId: 'pp-c', createdAt: 't' },
+    ];
+    const income: IncomeEntry[] = [
+      {
+        id: 'i1',
+        amount: 500,
+        label: 'Tax refund',
+        date: '2026-09-21',
+        periodId: 'pp-b',
+        kind: 'extra',
+        potId: 'p1',
+      },
+    ];
+    const scoped = scopeExtraIncomeToOwnPeriods(categories, pots, income);
+    expect(scoped.pots.map((p) => p.id)).toEqual(['p1', 'p3']);
   });
 });

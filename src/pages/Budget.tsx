@@ -76,6 +76,8 @@ export function BudgetPage() {
   const categoryRows = useMemo(() => {
     return categories
       .filter((c) => isCategoryActiveInPeriod(c, selectedPeriodId, periods))
+      // Extra-income pots only show in the Extra income section for periods you add them
+      .filter((c) => !c.extraIncomeOnly)
       .map((c) => {
         const pot = pots.find((p) => p.name.toLowerCase() === c.name.toLowerCase());
         // Pot opening is the real allocation from income

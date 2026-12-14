@@ -119,6 +119,43 @@ function migrateLegacy(raw: string): Persisted | null {
   }
 }
 
+/**
+ * Extra-income categories stay only in periods where you added them.
+ * Marks those categories and drops pots that were auto-carried into other periods.
+ */
+export function scopeExtraIncomeToOwnPeriods(
+  categories: Category[],
+  pots: Pot[],
+  incomeEntries: IncomeEntry[],
+): { categories: Category[]; pots: Pot[] } {
+  const extraNames = new Set<string>();
+  for (const e of incomeEntries) {
+    if (e.kind !== 'extra') continue;
+    extraNames.add(e.label.toLowerCase());
+  }
+  for (const p of pots) {
+    if (incomeEntries.some((e) => e.kind === 'extra' && e.potId === p.id)) {
+      extraNames.add(p.name.toLowerCase());
+    }
+  }
+  const nextCategories = categories.map((c) =>
+    extraNames.has(c.name.toLowerCase()) || c.extraIncomeOnly
+      ? { ...c, extraIncomeOnly: true }
+      : c,
+  );
+  const keepPot = (p: Pot) => {
+    const cat = nextCategories.find((c) => c.name.toLowerCase() === p.name.toLowerCase());
+    if (!cat?.extraIncomeOnly) return true;
+    return incomeEntries.some(
+      (e) =>
+        e.kind === 'extra' &&
+        e.periodId === p.periodId &&
+        (e.potId === p.id || e.label.toLowerCase() === p.name.toLowerCase()),
+    );
+  };
+  return { categories: nextCategories, pots: pots.filter(keepPot) };
+}
+
 function load(): Persisted {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -130,15 +167,21 @@ function load(): Persisted {
           : buildPeriodsFromAnchor(DEFAULT_ANCHOR, '2026-09-19', 3);
       const selectedPeriodId =
         periods.find((p) => p.id === parsed.selectedPeriodId)?.id ?? periods[0].id;
+      const incomeEntries = parsed.incomeEntries ?? [];
+      const scoped = scopeExtraIncomeToOwnPeriods(
+        parsed.categories?.length ? parsed.categories : defaultCategories(selectedPeriodId),
+        parsed.pots ?? [],
+        incomeEntries,
+      );
       return {
-        categories: parsed.categories?.length ? parsed.categories : defaultCategories(selectedPeriodId),
-        pots: parsed.pots ?? [],
+        categories: scoped.categories,
+        pots: scoped.pots,
         expenses: parsed.expenses ?? [],
         pending: parsed.pending ?? [],
         periods,
         selectedPeriodId,
         periodMetas: parsed.periodMetas ?? [emptyMeta(selectedPeriodId)],
-        incomeEntries: parsed.incomeEntries ?? [],
+        incomeEntries,
         cards: Array.isArray(parsed.cards) ? parsed.cards : [],
       };
     }
@@ -765,7 +808,11 @@ export const useStore = create<Store>((set, get) => {
         const ensured = ensureCategory(categories, pot.name, periodId);
         categories = ensured.categories.map((c) =>
           c.id === ensured.id
-            ? { ...c, budgetsByPeriod: { ...c.budgetsByPeriod, [periodId]: opening } }
+            ? {
+                ...c,
+                extraIncomeOnly: true,
+                budgetsByPeriod: { ...c.budgetsByPeriod, [periodId]: opening },
+              }
             : c,
         );
       } else {
@@ -775,6 +822,7 @@ export const useStore = create<Store>((set, get) => {
           const revived = reviveCategoryInPeriod(c, periodId, get().periods);
           return {
             ...revived,
+            extraIncomeOnly: true,
             budgetsByPeriod: { ...revived.budgetsByPeriod, [periodId]: amount },
           };
         });
@@ -798,9 +846,15 @@ export const useStore = create<Store>((set, get) => {
         potId: pot.id,
       };
       const incomeEntries = [...get().incomeEntries, row];
-      const next = { ...get(), categories, pots, incomeEntries };
+      const scoped = scopeExtraIncomeToOwnPeriods(categories, pots, incomeEntries);
+      const next = {
+        ...get(),
+        categories: scoped.categories,
+        pots: scoped.pots,
+        incomeEntries,
+      };
       persist(next);
-      set({ categories, pots, incomeEntries });
+      set({ categories: scoped.categories, pots: scoped.pots, incomeEntries });
       return row.id;
     },
 
@@ -1246,6 +1300,7 @@ export function potsToCreateForPeriod(
     pots.filter((p) => p.periodId === periodId).map((p) => p.name.toLowerCase()),
   );
   return categories
+    .filter((c) => !c.extraIncomeOnly)
     .filter((c) => !covered.has(c.name.toLowerCase()))
     .filter((c) => isCategoryActiveInPeriod(c, periodId, periods))
     .map((c) => ({
