@@ -243,6 +243,12 @@ type Store = Persisted & {
   setOverallBudget: (periodId: string, amount: number) => void;
   setIncomeLump: (periodId: string, amount: number) => void;
   addIncomeEntry: (entry: Omit<IncomeEntry, 'id'> & { id?: string }) => void;
+  addExtraIncome: (params: {
+    label: string;
+    amount: number;
+    periodId: string;
+    date?: string;
+  }) => string;
   deleteIncomeEntry: (id: string) => void;
   clearTransactions: () => void;
   clearAll: () => void;
@@ -730,6 +736,8 @@ export const useStore = create<Store>((set, get) => {
         label: entry.label.trim() || 'Income',
         date: entry.date,
         periodId: entry.periodId,
+        ...(entry.kind ? { kind: entry.kind } : {}),
+        ...(entry.potId ? { potId: entry.potId } : {}),
       };
       const incomeEntries = [...get().incomeEntries, row];
       const next = { ...get(), incomeEntries };
@@ -737,11 +745,105 @@ export const useStore = create<Store>((set, get) => {
       set({ incomeEntries });
     },
 
-    deleteIncomeEntry: (id) => {
-      const incomeEntries = get().incomeEntries.filter((e) => e.id !== id);
-      const next = { ...get(), incomeEntries };
+    addExtraIncome: (params) => {
+      const amount = Math.max(0, money(params.amount));
+      if (!(amount > 0)) return '';
+      const label = params.label.trim() || 'Extra income';
+      const periodId = params.periodId;
+      const period = get().periods.find((p) => p.id === periodId);
+      const date = params.date ?? expenseDateForPeriod(period);
+      const t = nowIso();
+
+      let categories = get().categories;
+      let pots = get().pots;
+      const nameKey = label.toLowerCase();
+      let pot = pots.find((p) => p.periodId === periodId && p.name.toLowerCase() === nameKey);
+
+      if (pot) {
+        const opening = money(pot.openingAmount + amount);
+        pots = pots.map((p) => (p.id === pot!.id ? { ...p, openingAmount: opening } : p));
+        const ensured = ensureCategory(categories, pot.name, periodId);
+        categories = ensured.categories.map((c) =>
+          c.id === ensured.id
+            ? { ...c, budgetsByPeriod: { ...c.budgetsByPeriod, [periodId]: opening } }
+            : c,
+        );
+      } else {
+        const ensured = ensureCategory(categories, label, periodId);
+        categories = ensured.categories.map((c) => {
+          if (c.id !== ensured.id) return c;
+          const revived = reviveCategoryInPeriod(c, periodId, get().periods);
+          return {
+            ...revived,
+            budgetsByPeriod: { ...revived.budgetsByPeriod, [periodId]: amount },
+          };
+        });
+        pot = {
+          id: uid('pot'),
+          name: categories.find((c) => c.id === ensured.id)?.name ?? label,
+          openingAmount: amount,
+          periodId,
+          createdAt: t,
+        };
+        pots = [...pots, pot];
+      }
+
+      const row: IncomeEntry = {
+        id: uid('inc'),
+        amount,
+        label: pot.name,
+        date,
+        periodId,
+        kind: 'extra',
+        potId: pot.id,
+      };
+      const incomeEntries = [...get().incomeEntries, row];
+      const next = { ...get(), categories, pots, incomeEntries };
       persist(next);
-      set({ incomeEntries });
+      set({ categories, pots, incomeEntries });
+      return row.id;
+    },
+
+    deleteIncomeEntry: (id) => {
+      const entry = get().incomeEntries.find((e) => e.id === id);
+      if (!entry) return;
+      let incomeEntries = get().incomeEntries.filter((e) => e.id !== id);
+      let pots = get().pots;
+      let categories = get().categories;
+
+      if (entry.kind === 'extra' && entry.potId) {
+        const pot = pots.find((p) => p.id === entry.potId);
+        if (pot) {
+          const opening = money(Math.max(0, pot.openingAmount - entry.amount));
+          const hasExpenses = get().expenses.some((e) => e.potId === pot.id);
+          if (opening <= 0 && !hasExpenses) {
+            pots = pots.filter((p) => p.id !== pot.id);
+            categories = categories.map((c) => {
+              if (c.name.toLowerCase() !== pot.name.toLowerCase()) return c;
+              const budgetsByPeriod = { ...c.budgetsByPeriod, [pot.periodId]: 0 };
+              return {
+                ...c,
+                budgetsByPeriod,
+                removedPeriods: [...new Set([...(c.removedPeriods ?? []), pot.periodId])],
+              };
+            });
+          } else {
+            pots = pots.map((p) => (p.id === pot.id ? { ...p, openingAmount: opening } : p));
+            categories = categories.map((c) =>
+              c.name.toLowerCase() === pot.name.toLowerCase()
+                ? {
+                    ...c,
+                    budgetsByPeriod: { ...c.budgetsByPeriod, [pot.periodId]: opening },
+                  }
+                : c,
+            );
+          }
+        }
+      }
+
+      const next = { ...get(), incomeEntries, pots, categories };
+      persist(next);
+      set({ incomeEntries, pots, categories });
     },
 
     clearTransactions: () => {

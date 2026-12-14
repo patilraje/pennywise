@@ -27,6 +27,10 @@ export type IncomeEntry = {
   label: string;
   date: string;
   periodId: string;
+  /** paycheck = regular income; extra = also dedicated into its own pot. */
+  kind?: 'paycheck' | 'extra';
+  /** Linked pot when kind is 'extra'. */
+  potId?: string;
 };
 
 export type Category = {

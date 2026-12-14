@@ -27,6 +27,7 @@ export function BudgetPage() {
   const updatePotOpening = useStore((s) => s.updatePotOpening);
   const setIncomeLump = useStore((s) => s.setIncomeLump);
   const addIncomeEntry = useStore((s) => s.addIncomeEntry);
+  const addExtraIncome = useStore((s) => s.addExtraIncome);
   const deleteIncomeEntry = useStore((s) => s.deleteIncomeEntry);
   const syncPeriodAllocations = useStore((s) => s.syncPeriodAllocations);
   const ensurePeriodPots = useStore((s) => s.ensurePeriodPots);
@@ -50,6 +51,8 @@ export function BudgetPage() {
   const [incomeLumpDraft, setIncomeLumpDraft] = useState(String(meta.incomeLump || ''));
   const [incAmount, setIncAmount] = useState('');
   const [incLabel, setIncLabel] = useState('');
+  const [extraAmount, setExtraAmount] = useState('');
+  const [extraLabel, setExtraLabel] = useState('');
 
   useEffect(() => {
     setIncomeLumpDraft(String(meta.incomeLump || ''));
@@ -155,6 +158,9 @@ export function BudgetPage() {
     setIncomeLump(selectedPeriodId, Number.isFinite(n) ? n : 0);
   };
 
+  const paycheckEntries = periodIncomeEntries.filter((e) => e.kind !== 'extra');
+  const extraEntries = periodIncomeEntries.filter((e) => e.kind === 'extra');
+
   const addIncome = () => {
     const n = Number.parseFloat(incAmount.replace(/[$,\s]/g, ''));
     if (!(n > 0)) return;
@@ -163,9 +169,23 @@ export function BudgetPage() {
       label: incLabel.trim() || 'Paycheck',
       date: period?.start ?? new Date().toISOString().slice(0, 10),
       periodId: selectedPeriodId,
+      kind: 'paycheck',
     });
     setIncAmount('');
     setIncLabel('');
+  };
+
+  const addExtra = () => {
+    const n = Number.parseFloat(extraAmount.replace(/[$,\s]/g, ''));
+    if (!(n > 0)) return;
+    addExtraIncome({
+      amount: n,
+      label: extraLabel.trim() || 'Extra income',
+      date: period?.start ?? new Date().toISOString().slice(0, 10),
+      periodId: selectedPeriodId,
+    });
+    setExtraAmount('');
+    setExtraLabel('');
   };
 
   return (
@@ -212,49 +232,110 @@ export function BudgetPage() {
             <p className="text-xs text-muted">lump + line items</p>
           </div>
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <input
-            className="flex-1 rounded-lg border border-line px-3 py-2 text-sm"
-            placeholder="Label (e.g. Paycheck)"
-            value={incLabel}
-            onChange={(e) => setIncLabel(e.target.value)}
-          />
-          <input
-            className="w-full sm:w-32 rounded-lg border border-line px-3 py-2 text-sm tabular"
-            placeholder="Amount"
-            inputMode="decimal"
-            value={incAmount}
-            onChange={(e) => setIncAmount(e.target.value)}
-          />
-          <button
-            type="button"
-            onClick={addIncome}
-            className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white"
-          >
-            Add income
-          </button>
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted">Paycheck / regular</p>
+          <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+            <input
+              className="flex-1 rounded-lg border border-line px-3 py-2 text-sm"
+              placeholder="Label (e.g. Paycheck)"
+              value={incLabel}
+              onChange={(e) => setIncLabel(e.target.value)}
+            />
+            <input
+              className="w-full sm:w-32 rounded-lg border border-line px-3 py-2 text-sm tabular"
+              placeholder="Amount"
+              inputMode="decimal"
+              value={incAmount}
+              onChange={(e) => setIncAmount(e.target.value)}
+            />
+            <button
+              type="button"
+              onClick={addIncome}
+              className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white"
+            >
+              Add income
+            </button>
+          </div>
+          {paycheckEntries.length > 0 ? (
+            <ul className="mt-2 divide-y divide-line text-sm">
+              {paycheckEntries.map((e) => (
+                <li key={e.id} className="flex justify-between py-2">
+                  <span>
+                    {e.label} <span className="text-xs text-muted">{e.date}</span>
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <span className="tabular font-medium text-accent">+{formatMoney(e.amount)}</span>
+                    <button
+                      type="button"
+                      className="text-xs font-semibold text-danger"
+                      onClick={() => deleteIncomeEntry(e.id)}
+                    >
+                      Remove
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </div>
-        {periodIncomeEntries.length > 0 ? (
-          <ul className="divide-y divide-line text-sm">
-            {periodIncomeEntries.map((e) => (
-              <li key={e.id} className="flex justify-between py-2">
-                <span>
-                  {e.label} <span className="text-xs text-muted">{e.date}</span>
-                </span>
-                <span className="flex items-center gap-2">
-                  <span className="tabular font-medium text-accent">+{formatMoney(e.amount)}</span>
-                  <button
-                    type="button"
-                    className="text-xs font-semibold text-danger"
-                    onClick={() => deleteIncomeEntry(e.id)}
-                  >
-                    Remove
-                  </button>
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : null}
+
+        <div className="border-t border-line pt-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted">Extra income</p>
+          <p className="mt-1 text-xs text-muted">
+            Tax refund, per diem, etc. Raises income and opens a pot with that name; leftover counts
+            toward Savings.
+          </p>
+          <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+            <input
+              className="flex-1 rounded-lg border border-line px-3 py-2 text-sm"
+              placeholder="Label (e.g. Tax refund)"
+              value={extraLabel}
+              onChange={(e) => setExtraLabel(e.target.value)}
+            />
+            <input
+              className="w-full sm:w-32 rounded-lg border border-line px-3 py-2 text-sm tabular"
+              placeholder="Amount"
+              inputMode="decimal"
+              value={extraAmount}
+              onChange={(e) => setExtraAmount(e.target.value)}
+            />
+            <button
+              type="button"
+              onClick={addExtra}
+              className="rounded-lg bg-lime px-4 py-2 text-sm font-semibold text-white"
+            >
+              Add to pot
+            </button>
+          </div>
+          {extraEntries.length > 0 ? (
+            <ul className="mt-2 divide-y divide-line text-sm">
+              {extraEntries.map((e) => {
+                const pot = pots.find((p) => p.id === e.potId);
+                return (
+                  <li key={e.id} className="flex justify-between py-2">
+                    <span>
+                      {e.label}{' '}
+                      <span className="text-xs text-muted">
+                        {e.date}
+                        {pot ? ` · pot ${formatMoney(pot.openingAmount)}` : ' · pot'}
+                      </span>
+                    </span>
+                    <span className="flex items-center gap-2">
+                      <span className="tabular font-medium text-lime">+{formatMoney(e.amount)}</span>
+                      <button
+                        type="button"
+                        className="text-xs font-semibold text-danger"
+                        onClick={() => deleteIncomeEntry(e.id)}
+                      >
+                        Remove
+                      </button>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+        </div>
       </section>
 
       <section className="grid gap-3 sm:grid-cols-3">

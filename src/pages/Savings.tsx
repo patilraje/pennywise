@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { ColumnChart, DonutChart, StatTile } from '@/components/charts';
 import { formatMoney, potSpent, useStore } from '@/store';
-import type { Expense, PayPeriod, Pot } from '@/types';
+import type { Expense, IncomeEntry, PayPeriod, Pot } from '@/types';
 import { colorAt, softAt } from '@/utils/chartColors';
 import { periodLabel, periodShortLabel } from '@/utils/periods';
 
@@ -11,6 +11,17 @@ function money(n: number): number {
 
 function isSavingsName(name: string): boolean {
   return name.trim().toLowerCase() === 'savings';
+}
+
+/** Savings pot or any pot funded by extra income (tax refund, per diem, …). */
+export function isSavingsLikePot(
+  pot: Pot,
+  incomeEntries: IncomeEntry[] = [],
+): boolean {
+  if (isSavingsName(pot.name)) return true;
+  return incomeEntries.some(
+    (e) => e.kind === 'extra' && e.potId === pot.id && e.periodId === pot.periodId,
+  );
 }
 
 export type PeriodSavings = {
@@ -25,9 +36,11 @@ export function computePeriodSavings(
   period: PayPeriod,
   pots: Pot[],
   expenses: Expense[],
+  incomeEntries: IncomeEntry[] = [],
 ): PeriodSavings {
   const periodPots = pots.filter((p) => p.periodId === period.id);
   const periodExpenses = expenses.filter((e) => e.periodId === period.id);
+  const periodIncome = incomeEntries.filter((e) => e.periodId === period.id);
 
   let savingsFundRemaining = 0;
   const leftoverPots: { name: string; remaining: number }[] = [];
@@ -35,7 +48,7 @@ export function computePeriodSavings(
   for (const pot of periodPots) {
     const spent = potSpent(pot.id, periodExpenses);
     const remaining = money(pot.openingAmount - spent);
-    if (isSavingsName(pot.name)) {
+    if (isSavingsLikePot(pot, periodIncome)) {
       savingsFundRemaining = money(savingsFundRemaining + Math.max(0, remaining));
     } else if (remaining > 0) {
       leftoverPots.push({ name: pot.name, remaining });
@@ -65,19 +78,20 @@ export function SavingsPage() {
   const periods = useStore((s) => s.periods);
   const pots = useStore((s) => s.pots);
   const expenses = useStore((s) => s.expenses);
+  const incomeEntries = useStore((s) => s.incomeEntries);
   const selectedPeriodId = useStore((s) => s.selectedPeriodId);
 
   const rows = useMemo(() => {
     return [...periods]
       .sort((a, b) => a.start.localeCompare(b.start))
-      .map((p) => computePeriodSavings(p, pots, expenses))
+      .map((p) => computePeriodSavings(p, pots, expenses, incomeEntries))
       .filter(
         (r) =>
           r.totalThisPeriod > 0 ||
           pots.some((p) => p.periodId === r.period.id) ||
           expenses.some((e) => e.periodId === r.period.id),
       );
-  }, [periods, pots, expenses]);
+  }, [periods, pots, expenses, incomeEntries]);
 
   const overallSavings = useMemo(
     () => money(rows.reduce((s, r) => s + r.totalThisPeriod, 0)),
@@ -101,7 +115,8 @@ export function SavingsPage() {
       <header>
         <h1 className="text-3xl font-bold tracking-tight">Savings</h1>
         <p className="mt-1 text-sm text-muted">
-          Savings pot remaining + unspent dedicated funds — still in your pocket
+          Savings pot, extra income pots (tax refund, per diem, …), and unspent dedications —
+          still in your pocket
         </p>
       </header>
 
@@ -115,7 +130,7 @@ export function SavingsPage() {
         <StatTile
           label="Savings fund"
           value={formatMoney(overallSavingsFund)}
-          hint="Unspent from Savings pots"
+          hint="Savings pot + extra income pots"
           tone="teal"
         />
         <StatTile
